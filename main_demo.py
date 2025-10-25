@@ -46,6 +46,14 @@ vehicle_bp = blueprint_library.filter('model3')[0]
 spawn_point = world.get_map().get_spawn_points()[0]
 vehicle = world.spawn_actor(vehicle_bp, spawn_point)
 
+camera_bp = blueprint_library.find('sensor.camera.rgb')
+camera_bp.set_attribute('image_size_x', '640')
+camera_bp.set_attribute('image_size_y', '480')
+camera_bp.set_attribute('fov', '110')
+
+camera_transform = carla.Transform(carla.Location(x=1.5, z=2.4))
+camera = world.spawn_actor(camera_bp, camera_transform, attach_to=vehicle)
+
 # --- CONFIGURATION ---
 LANE_MODEL_PATH = './trained_models/lane_detector.h5'
 VIDEO_SOURCE = 'test_video.mp4'
@@ -59,7 +67,33 @@ lane_detector = tf.keras.models.load_model(LANE_MODEL_PATH)
 path_planner = AStarPathPlanner(GRID_WIDTH, GRID_HEIGHT)
 print("Models loaded successfully.")
 
-cap = cv2.VideoCapture(VIDEO_SOURCE)
+#cap = cv2.VideoCapture(VIDEO_SOURCE)
+# Initialize models
+object_detector = YOLO('yolov8n.pt')
+lane_detector = tf.keras.models.load_model('./trained_models/lane_detector.h5')
+path_planner = AStarPathPlanner(64, 36)
+
+def process_image(image):
+    # Convert raw CARLA image → numpy array
+    frame = np.frombuffer(image.raw_data, dtype=np.uint8)
+    frame = frame.reshape((image.height, image.width, 4))[:, :, :3]  # BGR
+
+    # --- Object Detection ---
+    yolo_results = object_detector(frame, verbose=False)
+
+    # --- Lane Detection ---
+    lane_img = cv2.resize(frame, (512, 256))
+    lane_img_norm = np.expand_dims(lane_img / 255.0, axis=0)
+    predicted_mask = lane_detector.predict(lane_img_norm)[0]
+
+    # --- Path Planning ---
+    path = path_planner.plan(predicted_mask)
+
+    # --- Decision Making (placeholder) ---
+    control = carla.VehicleControl(throttle=0.4, steer=0.0)
+    vehicle.apply_control(control)
+
+camera.listen(lambda image: process_image(image))
 if not cap.isOpened():
     print(f"Error: Could not open video source {VIDEO_SOURCE}")
     exit()
